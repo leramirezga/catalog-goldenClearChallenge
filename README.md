@@ -91,6 +91,32 @@ With the sample data (`src/main/resources/data.sql`):
 | Monitor 4K | 5, 5, 5 | 5.0 | No |
 | Cable USB | (none) | 0.0 | Yes |
 
+### Error responses
+
+Invalid requests return **RFC 7807 Problem Details** (`application/problem+json`),
+a consistent, machine-readable error contract:
+
+```bash
+curl "http://localhost:8080/titles?rating=abc"
+```
+
+```json
+{
+  "type": "about:blank",
+  "title": "Invalid request parameter",
+  "status": 400,
+  "detail": "Parameter 'rating' must be a valid number",
+  "instance": "/titles",
+  "timestamp": "2026-07-27T15:54:10.267025Z"
+}
+```
+
+| Case | Status |
+|---|---|
+| Missing `rating` parameter | `400 Bad Request` |
+| Non-numeric `rating` | `400 Bad Request` |
+| Unexpected server error | `500` (generic, no internal details leaked) |
+
 ---
 
 ## Design decisions
@@ -127,7 +153,15 @@ with `encoding: UTF-8`, so titles containing accents or "ñ" are served correctl
 The operation only reads: this flag disables Hibernate's *dirty checking*, allows routing
 to read-only replicas, and avoids `LazyInitializationException`.
 
-### 4. On SOLID and the Dependency Inversion Principle (deliberate note)
+### 4. Centralized error handling (RFC 7807)
+
+`GlobalExceptionHandler` (a `@RestControllerAdvice`) maps invalid requests to
+**Problem Detail** responses (`application/problem+json`). In a microservices
+setup, a single, standard error contract lets gateways, client SDKs and
+observability tooling parse failures uniformly. Unexpected errors are logged and
+returned as a generic 500, without leaking internal details to callers.
+
+### 5. On SOLID and the Dependency Inversion Principle (deliberate note)
 
 `ItemController` depends on the concrete `ItemService` class, not on an
 `ItemService` interface + `ItemServiceImpl`. This is a **deliberate decision**: with a
@@ -145,6 +179,6 @@ change, without touching the business code:
 
 - **Real database** (PostgreSQL) via configuration; `ddl-auto: validate` + versioned
   migrations (Flyway/Liquibase) instead of `create-drop` + `data.sql`.
-- **Centralized error handling** (`@RestControllerAdvice`) and parameter validation.
-- **Observability**: Spring Boot Actuator (health/metrics), structured logging.
+- **Observability**: Spring Boot Actuator (health/metrics), structured logging,
+  request/trace correlation IDs.
 - **Packaging**: a container image for deployment.
